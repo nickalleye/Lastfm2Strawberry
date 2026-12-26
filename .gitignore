@@ -1,0 +1,18 @@
+# PyCharm
+.idea/
+build/
+dist/
+
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.ruff_cache/
+
+# Personal data, generated files and logs
+userdata/
+
+# Source artwork
+/assets/Lastfm2Foobar.xcf
