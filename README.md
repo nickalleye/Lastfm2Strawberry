@@ -40,10 +40,9 @@ Expected: the GUI opens. Workflow fully functional.
 
 Scrobbles are stored in a local SQLite database (`scrobbles.db`, in the `userdata/` folder by default):
 
-1. **Import JSON > Local DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
-2. **Add to local DB** / **Add Manually** (optional) - paste tracks from Last.fm into the same database.
+1. **Import from JSON** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries). The import is written to `scrobbles.db` and then synced into Strawberry's SQLite database in one step.
+2. **Add manually** / **Add pasted tracks** (optional) - paste tracks from Last.fm into the same local database; they are then synced into Strawberry.
 3. **Sync from Strawberry** (optional) - pull only the newest `playcount` and `lastplayed` values from Strawberry's database.
-4. **Convert Local DB > Strawberry** - read from `scrobbles.db` and update Strawberry's SQLite database directly.
 
 Other UI conveniences: `Ctrl+Z` undoes typing/pasting in the text boxes, right-clicking opens a context menu (a left-click outside closes it), starting a conversion collapses the manual panel so the log is visible, and `Revert` undoes changes made during the current session.
 

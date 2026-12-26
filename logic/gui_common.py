@@ -21,6 +21,7 @@ from logic.scrobble_db import (
     get_latest_scrobble,
     import_lastfm_json,
 )
+from logic.sync_strawberry import sync_strawberry
 
 # json_path -> ((mtime_ns, size), result_text)
 _latest_json_cache = {}
@@ -60,6 +61,63 @@ def set_window_icon(root, png_name=None, ico_name=None):
             root.iconbitmap(application_resource_path(ico_name))
     except Exception:  # noqa: BLE001, S110 - icon is optional
         pass
+
+
+def default_strawberry_db_path(
+    home=None, environ=None, platform_name=None
+):
+    """Return a sensible default path to Strawberry's ``strawberry.db``.
+
+    The home directory and environment come from the current user, so the
+    result contains no hardcoded username. Candidate locations cover Flatpak,
+    native Linux installs and Windows/macOS; the first existing file wins.
+    When none exists, the first candidate is returned so the user can still
+    browse to the right file.
+    """
+    home_path = home or os.path.expanduser("~")
+    environment = os.environ if environ is None else environ
+    system_name = platform_name or sys.platform
+    data_dir = environment.get("XDG_DATA_HOME") or os.path.join(
+        home_path, ".local", "share"
+    )
+    flatpak_db = os.path.join(
+        home_path,
+        ".var",
+        "app",
+        "org.strawberrymusicplayer.strawberry",
+        "data",
+        "strawberry",
+        "strawberry",
+        "strawberry.db",
+    )
+    native_db = os.path.join(
+        data_dir, "strawberry", "strawberry", "strawberry.db"
+    )
+    if system_name.startswith("win"):
+        app_data = environment.get("APPDATA") or os.path.join(
+            home_path, "AppData", "Roaming"
+        )
+        platform_db = os.path.join(
+            app_data, "Strawberry", "strawberry", "strawberry.db"
+        )
+    elif system_name == "darwin":
+        platform_db = os.path.join(
+            home_path,
+            "Library",
+            "Application Support",
+            "Strawberry",
+            "strawberry",
+            "strawberry.db",
+        )
+    else:
+        platform_db = native_db
+    candidates = [flatpak_db, native_db]
+    if platform_db not in candidates:
+        candidates.append(platform_db)
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return os.path.normpath(candidate)
+    return os.path.normpath(candidates[0])
 
 
 def browse_for_file(variable, title, filetypes):
@@ -280,6 +338,7 @@ def backfill_albums_ui(
 
 def add_pasted_scrobbles_ui(
     root, input_box, output_box, buttons, db_path_variable,
+    strawberry_variable=None,
 ):
     pasted_text = input_box.get("1.0", "end-1c")
     if not pasted_text.strip():
@@ -291,21 +350,35 @@ def add_pasted_scrobbles_ui(
         _append_log(output_box, "Select a Scrobble database path first.")
         return
 
-    run_background_task(
+    if strawberry_variable is None:
+        run_background_task(
+            root,
+            output_box,
+            buttons,
+            lambda report: add_manual_scrobbles(
+                db_value, pasted_text, progress_callback=report
+            ),
+            "Could not add scrobbles",
+            success_message=lambda result: (
+                f"Added {result['inserted']:,} scrobbles "
+                f"({result['skipped']:,} already present).\n"
+                f"Database: {os.path.normpath(db_value)}\n"
+                + (
+                    f"Log: {result['log']}" if result.get("log") else ""
+                )
+            ),
+        )
+        return
+
+    run_local_then_strawberry_flow(
         root,
         output_box,
         buttons,
+        db_path_variable,
+        strawberry_variable,
+        "Add pasted tracks",
         lambda report: add_manual_scrobbles(
             db_value, pasted_text, progress_callback=report
-        ),
-        "Could not add scrobbles",
-        success_message=lambda result: (
-            f"Added {result['inserted']:,} scrobbles "
-            f"({result['skipped']:,} already present).\n"
-            f"Database: {os.path.normpath(db_value)}\n"
-            + (
-                f"Log: {result['log']}" if result.get("log") else ""
-            )
         ),
     )
 
@@ -386,7 +459,7 @@ def run_background_task(
 def _confirm_older_conversion(
     root, source_uts, target_uts, target_name, target_label
 ):
-    """Ask before converting when the player is newer than the local DB.
+    """Ask before overwriting a player that is newer than the local DB.
 
     Returns ``True`` when the user proceeds (or there is nothing to warn
     about), ``False`` when the decision is cancelled.
@@ -408,90 +481,138 @@ def _confirm_older_conversion(
         f"The {target_name} has a newer play than the local DB.\n\n"
         f"Local DB latest: {source_time}\n"
         f"{target_label} latest: {target_time}\n\n"
-        "Converting may overwrite newer player data with older data.\n"
+        "Syncing may overwrite newer player data with older data.\n"
         "Continue anyway?",
         default=messagebox.NO,
         parent=root,
     )
 
 
-def _validate_selected_files(output_box, selected_files):
-    """Return ``True`` if every selected file path is set and exists.
-
-    ``selected_files`` maps a display name to a file path. Missing or
-    nonexistent paths are reported into ``output_box``.
-    """
-    missing = [name for name, path in selected_files.items() if not path]
-    invalid = [
-        name for name, path in selected_files.items()
-        if path and not os.path.isfile(path)
-    ]
-    if not missing and not invalid:
-        return True
-    issues = []
-    if missing:
-        issues.append("Select a file for: " + ", ".join(missing))
-    if invalid:
-        issues.append("File not found for: " + ", ".join(invalid))
-    output_box.insert(tk.END, "\n".join(issues))
-    return False
-
-
-def run_convert_flow(
+def run_local_then_strawberry_flow(
     root,
     output_box,
     buttons,
-    custom_panel,
-    target_label,
-    target_name,
-    target_timestamp,
-    task,
-    success_text,
-    error_title,
-    selected_files,
-    target_key,
+    scrobble_db_variable,
+    strawberry_variable,
+    step_label,
+    step_task,
 ):
-    """Shared implementation of the two *Convert* button handlers.
+    """Write to the local scrobble DB, then push the result to Strawberry.
 
-    Validates the selected files, warns when the player is newer than the
-    local database, then runs ``task(report)`` in a worker thread.
-    ``selected_files`` maps display names to paths and ``target_key`` is
-    the display name of the player file.
+    The local DB is an implementation detail: every mutating action (JSON
+    import, manually pasted tracks) updates ``scrobbles.db`` first and then
+    syncs it into Strawberry's database, in one background task.
+
+    Validation and the "player is newer" warning happen before anything is
+    written, so a cancelled or failed sync never leaves the local DB
+    updated without a matching Strawberry write. ``step_task(report)``
+    performs the local-DB step and returns its result dict.
     """
-    output_box.delete("1.0", tk.END)
-    if custom_panel.winfo_ismapped():
-        custom_panel.pack_forget()
-    if not _validate_selected_files(output_box, selected_files):
+    scrobble_db_value = scrobble_db_variable.get().strip()
+    strawberry_value = strawberry_variable.get().strip()
+    if not scrobble_db_value:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a Scrobble database path first.")
+        return
+    if not strawberry_value:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(
+            tk.END, "Select a valid Strawberry database first."
+        )
+        return
+    if not os.path.isfile(strawberry_value):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(
+            tk.END,
+            "Strawberry database not found.\n"
+            f"Path: {os.path.normpath(strawberry_value)}",
+        )
         return
 
     try:
-        source_latest = get_latest_scrobble(selected_files["Scrobble database"])
+        source_latest = get_latest_scrobble(scrobble_db_value)
         source_uts = source_latest["uts"] if source_latest else None
-        target_uts = target_timestamp(selected_files[target_key])
+        target_uts = _latest_strawberry_play(strawberry_value)
     except Exception:  # noqa: BLE001 - UI boundary: show no timestamps instead of crashing
         source_uts = None
         target_uts = None
 
     if not _confirm_older_conversion(
-        root, source_uts, target_uts, target_name, target_label
+        root, source_uts, target_uts, "Strawberry database", "Strawberry DB"
     ):
         output_box.delete("1.0", tk.END)
         output_box.insert(
             tk.END,
-            f"Conversion cancelled: the local DB is older than the "
-            f"{target_name}.",
+            "Cancelled: the local DB is older than the Strawberry database.",
         )
         return
 
-    output_box.insert(tk.END, "Starting conversion...\n\n")
+    output_box.delete("1.0", tk.END)
+    output_box.insert(
+        tk.END,
+        f"{step_label} -> local DB -> Strawberry\n\n"
+        f"[1/2] {step_label} -> local DB\n",
+    )
+
+    def chained_task(report):
+        local_result = step_task(report)
+        report("")
+        report(f"[2/2] Local DB -> Strawberry ({strawberry_value})")
+        sync_result = sync_strawberry(
+            scrobble_db_path=scrobble_db_value,
+            strawberry_db_path=strawberry_value,
+            progress_callback=report,
+        )
+        return {
+            "local": local_result,
+            "strawberry": sync_result,
+        }
+
     run_background_task(
         root,
         output_box,
         buttons,
-        task,
-        error_title,
-        success_message=lambda result: success_text,
+        chained_task,
+        "Import failed",
+        success_message=_local_then_strawberry_summary,
     )
+
+
+def _latest_strawberry_play(strawberry_db_path):
+    """Return the newest lastplayed timestamp in Strawberry's database."""
+    import sqlite3
+
+    conn = sqlite3.connect(strawberry_db_path)
+    try:
+        row = conn.execute(
+            "SELECT MAX(lastplayed) FROM songs WHERE lastplayed > 0"
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or row[0] is None:
+        return None
+    return int(row[0])
+
+
+def _local_then_strawberry_summary(result):
+    local = result.get("local") or {}
+    strawberry = result.get("strawberry") or {}
+    lines = ["✅ Done."]
+    local_parts = [f"new {local.get('inserted', 0):,}"]
+    if "overwritten" in local:
+        local_parts.append(f"updated {local.get('overwritten', 0):,}")
+    local_parts.append(f"unchanged {local.get('skipped', 0):,}")
+    lines.append("  Local DB: " + ", ".join(local_parts) + ".")
+    updated = strawberry.get("updated", 0)
+    if updated:
+        lines.append(
+            f"  Strawberry: {updated:,} tracks updated."
+        )
+    else:
+        lines.append(
+            "  Strawberry: nothing to update (already in sync)."
+        )
+    return "\n".join(lines) + "\n"
 
 
 def run_import_json_flow(
@@ -500,8 +621,9 @@ def run_import_json_flow(
     buttons,
     source_variable,
     target_variable,
+    strawberry_variable=None,
 ):
-    """Shared implementation of the JSON import button handler."""
+    """Import the Last.fm JSON into the local DB, then sync Strawberry."""
     source_path = source_variable.get().strip()
     db_value = target_variable.get().strip()
     if not source_path or not os.path.isfile(source_path):
@@ -513,22 +635,36 @@ def run_import_json_flow(
         output_box.insert(tk.END, "Select a Scrobble database path first.")
         return
 
-    output_box.delete("1.0", tk.END)
-    output_box.insert(tk.END, "Starting JSON import...\n\n")
-    run_background_task(
+    if strawberry_variable is None:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Starting JSON import...\n\n")
+        run_background_task(
+            root,
+            output_box,
+            buttons,
+            lambda report: import_lastfm_json(
+                source_path, db_value, progress_callback=report
+            ),
+            "JSON import failed",
+            success_message=lambda result: (
+                f"✅ Import finished.\n"
+                f"New: {result.get('inserted', 0):,}, "
+                f"updated: {result.get('overwritten', 0):,}, "
+                f"unchanged: {result.get('skipped', 0):,}.\n"
+                f"Database: {os.path.normpath(db_value)}\n"
+            ),
+        )
+        return
+
+    run_local_then_strawberry_flow(
         root,
         output_box,
         buttons,
+        target_variable,
+        strawberry_variable,
+        "Import JSON",
         lambda report: import_lastfm_json(
             source_path, db_value, progress_callback=report
-        ),
-        "JSON import failed",
-        success_message=lambda result: (
-            f"✅ Import finished.\n"
-            f"New: {result.get('inserted', 0):,}, "
-            f"updated: {result.get('overwritten', 0):,}, "
-            f"unchanged: {result.get('skipped', 0):,}.\n"
-            f"Database: {os.path.normpath(db_value)}\n"
         ),
     )
 

@@ -12,11 +12,11 @@ from logic.gui_common import (
     add_pasted_scrobbles_ui,
     backfill_albums_ui,
     browse_for_file,
+    default_strawberry_db_path,
     get_latest_json_entry,
     get_latest_scrobble_db_entry,
     handle_ctrl_keys,
     normalize_pasted_text_ui,
-    run_convert_flow,
     run_import_json_flow,
     run_player_sync_flow,
     set_window_icon,
@@ -27,38 +27,13 @@ from logic.scrobble_db import (
     merge_strawberry_stats,
 )
 from logic.session_history import begin_session, undo_all
-from logic.sync_strawberry import sync_strawberry
 from scrobble_viewer import ScrobbleViewer
-
-
-def convert():
-    selected_files = {
-        "Scrobble database": scrobble_db_path.get().strip(),
-        "Strawberry Database": db_path.get().strip(),
-    }
-    run_convert_flow(
-        root,
-        output_box,
-        action_buttons,
-        custom_panel,
-        "Strawberry DB",
-        "Strawberry database",
-        get_latest_db_timestamp,
-        lambda report: sync_strawberry(
-            scrobble_db_path=selected_files["Scrobble database"],
-            strawberry_db_path=selected_files["Strawberry Database"],
-            progress_callback=report,
-        ),
-        "✅ Sync completed successfully.",
-        "Sync failed",
-        selected_files,
-        "Strawberry Database",
-    )
 
 
 def import_json():
     run_import_json_flow(
-        root, output_box, action_buttons, lastfm_path, scrobble_db_path
+        root, output_box, action_buttons, lastfm_path, scrobble_db_path,
+        strawberry_variable=db_path,
     )
 
 
@@ -78,7 +53,7 @@ def sync_player():
 def add_pasted_scrobbles():
     add_pasted_scrobbles_ui(
         root, custom_input_box, output_box, action_buttons,
-        scrobble_db_path,
+        scrobble_db_path, strawberry_variable=db_path,
     )
 
 
@@ -124,26 +99,6 @@ def get_latest_db_entry(db_path):
 
     except Exception as e:  # noqa: BLE001 - surface the error in the UI
         return f"Error reading DB: {e}"
-
-
-def get_latest_db_timestamp(db_path):
-    if not db_path or not os.path.isfile(db_path):
-        return None
-
-    try:
-        conn = sqlite3.connect(db_path)
-        try:
-            row = conn.execute(
-                "SELECT MAX(lastplayed) FROM songs WHERE lastplayed > 0"
-            ).fetchone()
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return None
-
-    if not row or row[0] is None:
-        return None
-    return int(row[0])
 
 
 def refresh_latest_info():
@@ -197,7 +152,7 @@ def main():
     global root
     global frame, title_label, main_frame, instructions
     global files_frame, lastfm_path, scrobble_db_path, db_path
-    global buttons_frame, import_button, add_button, convert_button
+    global buttons_frame, import_button, add_button
     global ok_button, output_frame, output_text_frame, output_scrollbar
     global output_box, custom_panel, custom_instructions, custom_text_frame
     global custom_scrollbar, custom_input_box, custom_buttons_frame
@@ -236,7 +191,7 @@ def main():
         anchor="w",
         text=(
             "Import a raw Last.fm JSON export into the scrobble database, then "
-            "click Convert Local DB > Strawberry to update Strawberry. Use Sync "
+            "it is synced into Strawberry. Use Sync "
             "from Strawberry to pull newer live play counts from the player database."
         )
     )
@@ -262,11 +217,7 @@ def main():
     scrobble_db_path = tk.StringVar(
         value=os.path.normpath(os.path.join(userdata, SCROBBLE_DB))
     )
-    db_path = tk.StringVar(
-        value=os.path.expanduser(
-            "~/.var/app/org.strawberrymusicplayer.strawberry/data/strawberry/strawberry/strawberry.db"
-        )
-    )
+    db_path = tk.StringVar(value=default_strawberry_db_path())
 
     files_frame = tk.Frame(main_frame)
     files_frame.pack(fill="x", pady=(12, 4))
@@ -311,7 +262,7 @@ def main():
 
     import_button = tk.Button(
         buttons_frame,
-        text="Import JSON > Local DB",
+        text="Import from JSON",
         command=import_json,
         height=1,
         padx=8
@@ -320,7 +271,7 @@ def main():
 
     add_button = tk.Button(
         buttons_frame,
-        text="Add to local DB",
+        text="Add manually",
         command=toggle_custom_panel,
         height=1,
         padx=8
@@ -335,15 +286,6 @@ def main():
         padx=8
     )
     viewer_button.pack(side="left", padx=3)
-
-    convert_button = tk.Button(
-        buttons_frame,
-        text="Convert Local DB > Strawberry",
-        command=convert,
-        height=1,
-        padx=8
-    )
-    convert_button.pack(side="left", padx=3)
 
     ok_button = tk.Button(
         buttons_frame,
@@ -434,7 +376,7 @@ def main():
 
     custom_action_button = tk.Button(
         custom_buttons_frame,
-        text="Add Manually",
+        text="Add pasted tracks",
         command=add_pasted_scrobbles,
         height=1,
         padx=8
@@ -502,7 +444,6 @@ def main():
     custom_buttons_frame.columnconfigure(0, weight=1)
 
     action_buttons = (
-        convert_button,
         import_button,
         add_button,
         sync_button,
