@@ -1,4 +1,4 @@
-"""Shared helpers for the Lastfm2Foobar / Lastfm2Strawberry GUIs."""
+"""Shared helpers for the Lastfm2Strawberry GUI."""
 
 import json
 import os
@@ -216,7 +216,6 @@ def normalize_pasted_text_ui(
     input_box,
     output_box,
     db_path_variable=None,
-    library_variable=None,
     strawberry_variable=None,
 ):
     pasted_text = input_box.get("1.0", "end-1c")
@@ -225,16 +224,12 @@ def normalize_pasted_text_ui(
         return
     album_lookup = None
     db_value = db_path_variable.get().strip() if db_path_variable else ""
-    library_value = (
-        library_variable.get().strip() if library_variable else ""
-    )
     strawberry_value = (
         strawberry_variable.get().strip() if strawberry_variable else ""
     )
-    if db_value or library_value or strawberry_value:
+    if db_value or strawberry_value:
         album_lookup = build_album_lookup(
             db_path=db_value or None,
-            library_path=library_value or None,
             strawberry_db_path=strawberry_value or None,
         )
     try:
@@ -252,15 +247,12 @@ def normalize_pasted_text_ui(
 
 def backfill_albums_ui(
     root, output_box, buttons, db_path_variable,
-    library_variable=None, strawberry_variable=None,
+    strawberry_variable=None,
 ):
     db_value = db_path_variable.get().strip()
     if not db_value:
         _append_log(output_box, "Select a Scrobble database path first.")
         return
-    library_value = (
-        library_variable.get().strip() if library_variable else ""
-    )
     strawberry_value = (
         strawberry_variable.get().strip() if strawberry_variable else ""
     )
@@ -272,7 +264,6 @@ def backfill_albums_ui(
         buttons,
         lambda report: backfill_albums(
             db_value,
-            library_path=library_value or None,
             strawberry_db_path=strawberry_value or None,
             progress_callback=report,
         ),

@@ -1,14 +1,12 @@
-"""Session undo history for the Lastfm2Foobar GUI.
+"""Session undo history for the Lastfm2Strawberry GUI.
 
-Every mutating operation (manual add, foobar sync, conversion, JSON import,
-Strawberry sync) records an undo entry here *before* it changes any file.
+Every mutating operation (manual add, Strawberry sync, conversion, JSON
+import, DB sync) records an undo entry here *before* it changes any file.
 An entry holds the exact previous contents of every file the operation is
 about to touch:
 
 - automatic database operations (manual add, sync, import) snapshot
   ``scrobbles.db`` into ``session_history/backups/``
-- operations that regenerate ``playback_statistics_import.xml`` snapshot
-  that file as well (it may not exist yet)
 - ``sync_strawberry`` already creates its own backup; the entry only points
   at that file instead of duplicating it
 

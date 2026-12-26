@@ -7,7 +7,7 @@ The database is the single source of truth for the pipeline:
 - a raw export always wins over a manual scrobble with the same
   (artist, title, uts) key; album is stored as metadata only and never
   affects track identity
-- statistics reported by players (foobar2000 / Strawberry) are stored in
+- statistics reported by players (Strawberry) are stored in
   ``player_stats`` and merged with the scrobble history on read
 
 All timestamps are UTC unix seconds. Formatting into local time happens only
@@ -16,7 +16,6 @@ for display.
 import json
 import sqlite3
 from datetime import UTC, datetime
-from html import unescape
 from pathlib import Path
 
 from logic.change_log import (
@@ -26,13 +25,8 @@ from logic.change_log import (
     write_log,
 )
 from logic.converter import (
-    _XML_COUNT_RE,
-    _XML_ENTRY_RE,
-    _XML_FIRST_RE,
-    _XML_LAST_RE,
     normalize,
     parse_custom_scrobbles,
-    parse_library_line,
 )
 from logic.session_history import discard_operation, record_operation
 
@@ -128,28 +122,6 @@ def _write_change_log(
             section.append(f"No {section_title.lower()}.")
         sections.append(section)
     return write_log(log_path, title, sections)
-
-
-def _read_library_album_rows(library_path):
-    """Yield (artist_key, title_key) -> album from a foobar2000 library export.
-
-    The export has one track per line, ``path|artist|album|title`` or
-    ``path|artist|album|title|date``; only rows with a non-empty album are
-    used. The first album seen for a track wins.
-    """
-    albums = {}
-    with Path(library_path).open("r", encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            parsed = parse_library_line(line)
-            if parsed is None:
-                continue
-            _path, artist, album, title, _date = parsed
-            album = album.strip()
-            if not album:
-                continue
-            key = _track_keys(artist, title)
-            albums.setdefault(key, album)
-    return albums
 
 
 def _table_exists(conn, table_name):
@@ -646,14 +618,6 @@ def add_manual_scrobbles(db_path, text, now=None, progress_callback=None):
     return result
 
 
-def album_lookup_from_library(library_path):
-    """Return ``{(artist_key, title_key): album}`` from a foobar2000 library."""
-    try:
-        return _read_library_album_rows(library_path)
-    except OSError:
-        return {}
-
-
 def album_lookup_from_strawberry_db(strawberry_db_path):
     """Return ``{(artist_key, title_key): album}`` from Strawberry's songs."""
     if not strawberry_db_path or not Path(strawberry_db_path).is_file():
@@ -709,19 +673,16 @@ def album_lookup_from_scrobbles_db(db_path):
 
 def build_album_lookup(
     db_path=None,
-    library_path=None,
     strawberry_db_path=None,
 ):
     """Build a track -> album lookup from the given sources.
 
     Sources are consulted in order and the first non-empty album wins:
-    library export / Strawberry database (player metadata), then albums
-    already stored in the scrobble database. Missing sources are skipped.
+    Strawberry database (player metadata), then albums already stored in
+    the scrobble database. Missing sources are skipped.
     """
     lookup = {}
     sources = []
-    if library_path:
-        sources.append(album_lookup_from_library(library_path))
     if strawberry_db_path:
         sources.append(album_lookup_from_strawberry_db(strawberry_db_path))
     if db_path:
@@ -734,18 +695,16 @@ def build_album_lookup(
 
 def backfill_albums(
     db_path,
-    library_path=None,
     strawberry_db_path=None,
     progress_callback=None,
 ):
-    """Fill empty albums in ``scrobbles`` from library / Strawberry / DB.
+    """Fill empty albums in ``scrobbles`` from Strawberry / DB.
 
     The lookup is built with :func:`build_album_lookup`; only scrobbles with
     an empty album are updated. Existing albums are never overwritten.
     """
     lookup = build_album_lookup(
         db_path=db_path,
-        library_path=library_path,
         strawberry_db_path=strawberry_db_path,
     )
     operation = record_operation("Album backfill", files=(db_path,))
@@ -897,77 +856,6 @@ def _upsert_player_records(conn, records):
         "changed": changed_lines,
         "unchanged": unchanged,
     }
-
-
-def merge_foobar_stats(db_path, library_path, playback_path,
-                       progress_callback=None):
-    """Read play counts from foobar2000 Playback Statistics into player_stats."""
-    library = {}
-    with Path(library_path).open("r", encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            parsed = parse_library_line(line)
-            if parsed is None:
-                continue
-            path, artist, album, title, _date = parsed
-            library[path] = (artist, album, title)
-
-    with Path(playback_path).open("r", encoding="utf-8", errors="ignore") as f:
-        xml = f.read()
-
-    entries = _XML_ENTRY_RE.findall(xml)
-
-    records = {}
-    skipped = 0
-    for attrs, raw_path in entries:
-        path = unescape(raw_path)
-        info = library.get(path)
-        if info is None:
-            skipped += 1
-            continue
-        count_match = _XML_COUNT_RE.search(attrs)
-        try:
-            playcount = int(count_match.group(1)) if count_match else 0
-        except ValueError:
-            playcount = 0
-        if playcount <= 0:
-            skipped += 1
-            continue
-
-        lastplayed = None
-        for pattern in (_XML_LAST_RE, _XML_FIRST_RE):
-            match = pattern.search(attrs)
-            if match:
-                try:
-                    lastplayed = (int(match.group(1)) // 10000000) - 11644473600
-                except ValueError:
-                    lastplayed = None
-                if pattern is _XML_LAST_RE and lastplayed is not None:
-                    break
-
-        artist, album, title = info
-        _merge_record(records, artist, album, title, playcount, lastplayed)
-
-    return _apply_player_records(
-        db_path,
-        records,
-        operation_label="Foobar sync",
-        log_prefix="scrobbles_foobar_sync_log",
-        log_title=(
-            "Scrobble database change log (sync from foobar2000)"
-        ),
-        header_lines=[
-            "Operation: Sync from foobar2000 Playback Statistics XML",
-            "",
-            f"Database: {Path(db_path).resolve()}",
-            f"Playback Statistics XML: {Path(playback_path).resolve()}",
-            f"Library export: {Path(library_path).resolve()}",
-        ],
-        summary_template="Entries skipped (no library match or zero plays): {skipped:,}",
-        entries_count=len(entries),
-        source_name="foobar2000 entries",
-        skipped=skipped,
-        progress_callback=progress_callback,
-    )
 
 
 def merge_strawberry_stats(db_path, strawberry_db_path,

@@ -1,6 +1,6 @@
 # Lastfm2Strawberry
-# Version: 2.0.1
-APP_VERSION = "2.0.1"
+# Version: 0.1.0
+APP_VERSION = "0.1.0"
 
 import os
 import sqlite3
@@ -211,7 +211,7 @@ def main():
     root.title(
         f"Last.fm → Strawberry v{APP_VERSION}"
     )
-    set_window_icon(root, png_name="Lastfm2Strawberry.png", ico_name="Lastfm2Foobar.ico")
+    set_window_icon(root, png_name="Lastfm2Strawberry.png")
 
     root.geometry("1050x850")
     root.minsize(1050, 550)

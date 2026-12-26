@@ -14,14 +14,12 @@ if hasattr(time, "tzset"):
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from logic.converter import (
-    convert,
     normalize,
     normalize_pasted_text,
     parse_custom_scrobbles,
 )
 from logic.scrobble_db import (
     add_manual_scrobbles,
-    album_lookup_from_library,
     album_lookup_from_scrobbles_db,
     album_lookup_from_strawberry_db,
     backfill_albums,
@@ -29,7 +27,6 @@ from logic.scrobble_db import (
     connect,
     import_lastfm_json,
     load_stats,
-    merge_foobar_stats,
     merge_strawberry_stats,
 )
 
@@ -37,25 +34,25 @@ from logic.scrobble_db import (
 class IsolatedLogsTestCase(unittest.TestCase):
     def setUp(self):
         self._previous_logs_dir = os.environ.get(
-            "LASTFM2FOOBAR_LOGS_DIR"
+            "LASTFM2STRAWBERRY_LOGS_DIR"
         )
         self._previous_history_dir = os.environ.get(
-            "LASTFM2FOOBAR_HISTORY_DIR"
+            "LASTFM2STRAWBERRY_HISTORY_DIR"
         )
         self._logs_directory = tempfile.TemporaryDirectory()
-        os.environ["LASTFM2FOOBAR_LOGS_DIR"] = self._logs_directory.name
+        os.environ["LASTFM2STRAWBERRY_LOGS_DIR"] = self._logs_directory.name
         self._history_directory = tempfile.TemporaryDirectory()
-        os.environ["LASTFM2FOOBAR_HISTORY_DIR"] = self._history_directory.name
+        os.environ["LASTFM2STRAWBERRY_HISTORY_DIR"] = self._history_directory.name
 
     def tearDown(self):
         if self._previous_logs_dir is None:
-            os.environ.pop("LASTFM2FOOBAR_LOGS_DIR", None)
+            os.environ.pop("LASTFM2STRAWBERRY_LOGS_DIR", None)
         else:
-            os.environ["LASTFM2FOOBAR_LOGS_DIR"] = self._previous_logs_dir
+            os.environ["LASTFM2STRAWBERRY_LOGS_DIR"] = self._previous_logs_dir
         if self._previous_history_dir is None:
-            os.environ.pop("LASTFM2FOOBAR_HISTORY_DIR", None)
+            os.environ.pop("LASTFM2STRAWBERRY_HISTORY_DIR", None)
         else:
-            os.environ["LASTFM2FOOBAR_HISTORY_DIR"] = self._previous_history_dir
+            os.environ["LASTFM2STRAWBERRY_HISTORY_DIR"] = self._previous_history_dir
         self._logs_directory.cleanup()
         self._history_directory.cleanup()
 
@@ -185,138 +182,6 @@ class CustomScrobbleTests(IsolatedLogsTestCase):
             tracks[0]["date"]["uts"],
             str(expected_timestamp)
         )
-
-    def test_custom_scrobbles_update_playback_xml_and_change_log(self):
-        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            scrobble_db_path = directory_path / "scrobbles.db"
-            library_path = directory_path / "library.txt"
-            playback_path = directory_path / "playback_statistics.xml"
-            track_path = r"C:\Music\Warlord\Warlord\Devil Drink.flac"
-
-            library_path.write_text(
-                f"{track_path}|Warlord|Warlord|Devil Drink\n"
-                r"C:\Music\Other\Unmatched.flac|Other|Album|Unmatched"
-                "\n",
-                encoding="utf-8"
-            )
-            playback_path.write_text(
-                f'<Entries><Entry Count="0"><Item Path="{track_path}">'
-                f'</Item></Entry></Entries>',
-                encoding="utf-8"
-            )
-            add_manual_scrobbles(
-                scrobble_db_path,
-                "Warlord\n\n"
-                "Love this track\n"
-                "\tDevil Drink\n"
-                "\tWarlord\n\n"
-                "Buy\n\n"
-                "More\n"
-                "\t8 minutes ago\n\n"
-                "Warlord\n\n"
-                "Love this track\n"
-                "\tDevil Drink\n"
-                "\tWarlord\n\n"
-                "Buy\n\n"
-                "More\n"
-                "\t2 hours ago",
-                now=now
-            )
-
-            application_log = []
-            result = convert(
-                db_path=scrobble_db_path,
-                library_path=library_path,
-                playback_path=playback_path,
-                progress_callback=application_log.append
-            )
-
-            output_xml = Path(result["output"]).read_text(encoding="utf-8")
-            run_log_path = Path(result["log"])
-            run_log = run_log_path.read_text(
-                encoding="utf-8"
-            )
-            self.assertEqual(result["updated"], 1)
-            self.assertEqual(result["unmatched"], 1)
-            self.assertEqual(result["changes"], 1)
-            self.assertIn('Count="2"', output_xml)
-            self.assertIn("Devil Drink", run_log)
-            self.assertIn("now 2", run_log)
-            self.assertIn("Unmatched library tracks:\n\nOther | Album | Unmatched", run_log)
-            self.assertIn("Latest scrobble (chronological):", run_log)
-            self.assertIn("Devil Drink (Warlord)", run_log)
-            self.assertIn("2026-12-12 14:52:00", run_log)
-            self.assertIn(
-                "1 - Warlord - Devil Drink (Warlord) was 0, now 2",
-                application_log
-            )
-            self.assertIn("Latest scrobble (chronological):", application_log)
-            self.assertTrue(any(
-                "2026-12-12 14:52:00" in line
-                for line in application_log
-            ))
-            self.assertRegex(
-                run_log_path.name,
-                r"^playback_statistics_log_\d{8}_\d{6}\.txt$"
-            )
-            self.assertFalse((directory_path / "unmatched.txt").exists())
-            self.assertFalse(
-                (directory_path / "playback_statistics_changes.txt").exists()
-            )
-
-    def test_legacy_albumless_scrobbles_match_unique_library_album(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            lastfm_path = directory_path / "clean_custom.json"
-            scrobble_db_path = directory_path / "scrobbles.db"
-            library_path = directory_path / "library.txt"
-            playback_path = directory_path / "playback_statistics.xml"
-            track_path = r"C:\Music\Warlord\Warlord\Devil Drink.flac"
-            lastfm_path.write_text(
-                json.dumps([{
-                    "track": [
-                        {
-                            "artist": {"#text": "Warlord"},
-                            "album": {"#text": "Warlord"},
-                            "name": "Devil Drink",
-                            "date": {"uts": "1796990000"},
-                        },
-                        {
-                            "artist": {"#text": "Warlord"},
-                            "name": "Devil Drink",
-                            "date": {"uts": "1796995000"},
-                        },
-                    ]
-                }]),
-                encoding="utf-8"
-            )
-            library_path.write_text(
-                f"{track_path}|Warlord|Warlord|Devil Drink\n",
-                encoding="utf-8"
-            )
-            playback_path.write_text(
-                f'<Entries><Entry Count="1"><Item Path="{track_path}">'
-                f'</Item></Entry></Entries>',
-                encoding="utf-8"
-            )
-
-            import_lastfm_json(lastfm_path, scrobble_db_path)
-            result = convert(
-                db_path=scrobble_db_path,
-                library_path=library_path,
-                playback_path=playback_path
-            )
-
-            output_xml = Path(result["output"]).read_text(encoding="utf-8")
-            run_log = Path(result["log"]).read_text(
-                encoding="utf-8"
-            )
-            self.assertEqual(result["updated"], 1)
-            self.assertEqual(result["changes"], 1)
-            self.assertIn('Count="2"', output_xml)
-            self.assertIn("now 2", run_log)
 
     def test_rejects_text_without_a_supported_scrobble(self):
         with self.assertRaisesRegex(ValueError, "No scrobbles found"):
@@ -507,31 +372,6 @@ class ScrobbleDatabaseTests(IsolatedLogsTestCase):
             self.assertEqual(track["count"], 5)
             self.assertEqual(track["last"], 1796998000)
 
-    def test_merge_foobar_stats(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            db_path = directory_path / "scrobbles.db"
-            library_path = directory_path / "library.txt"
-            playback_path = directory_path / "playback_statistics.xml"
-            track_path = r"C:\Music\Artist\Album\Song.flac"
-            filetime = (400 + 11644473600) * 10000000
-            library_path.write_text(
-                f"{track_path}|Artist|Album|Song\n",
-                encoding="utf-8"
-            )
-            playback_path.write_text(
-                f'<Entries><Entry Count="7" LastPlayed="{filetime}">'
-                f'<Item Path="{track_path}"></Item></Entry></Entries>',
-                encoding="utf-8"
-            )
-
-            result = merge_foobar_stats(db_path, library_path, playback_path)
-            self.assertEqual(result["updated"], 1)
-            stats = load_stats(db_path)
-            track = stats["artist|song"]
-            self.assertEqual(track["count"], 7)
-            self.assertEqual(track["last"], 400)
-
 
 class AlbumAgnosticTests(IsolatedLogsTestCase):
     def test_manual_albumless_scrobble_overwritten_by_lastfm_with_album(self):
@@ -605,46 +445,6 @@ class AlbumAgnosticTests(IsolatedLogsTestCase):
 
             stats = load_stats(db_path)
             self.assertEqual(stats["band|tune"]["count"], 1)
-
-    def test_convert_matches_ignoring_album(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            db_path = directory_path / "scrobbles.db"
-            library_path = directory_path / "library.txt"
-            playback_path = directory_path / "playback_statistics.xml"
-            export_path = directory_path / "export.json"
-            track_path = r"C:\Music\Band\Other Album\Tune.flac"
-            export_path.write_text(
-                json.dumps([{
-                    "track": [{
-                        "artist": {"#text": "Band"},
-                        "album": {"#text": "Record"},
-                        "name": "Tune",
-                        "date": {"uts": "1796994900"},
-                    }]
-                }]),
-                encoding="utf-8"
-            )
-            library_path.write_text(
-                f"{track_path}|Band|Other Album|Tune\n",
-                encoding="utf-8"
-            )
-            playback_path.write_text(
-                f'<Entries><Entry Count="0"><Item Path="{track_path}">'
-                f'</Item></Entry></Entries>',
-                encoding="utf-8"
-            )
-            import_lastfm_json(export_path, db_path)
-
-            result = convert(
-                db_path=db_path,
-                library_path=library_path,
-                playback_path=playback_path
-            )
-            output_xml = Path(result["output"]).read_text(encoding="utf-8")
-            self.assertEqual(result["updated"], 1)
-            self.assertEqual(result["unmatched"], 0)
-            self.assertIn('Count="1"', output_xml)
 
     def test_migrates_v1_schema_and_merges_album_variants(self):
         import sqlite3
@@ -767,17 +567,6 @@ class AlbumLookupTests(IsolatedLogsTestCase):
         conn.close()
         return db_path
 
-    def test_album_lookup_from_library(self):
-        with tempfile.TemporaryDirectory() as directory:
-            library = Path(directory) / "library.txt"
-            library.write_text(
-                "M:\\Music\\a.mp3|Band|Record|Tune|2020\n"
-                "M:\\Music\\b.mp3|Band||Empty\n",
-                encoding="utf-8",
-            )
-            lookup = album_lookup_from_library(library)
-            self.assertEqual(lookup, {("band", "tune"): "Record"})
-
     def test_album_lookup_from_strawberry_db(self):
         with tempfile.TemporaryDirectory() as directory:
             strawberry = Path(directory) / "strawberry.db"
@@ -807,22 +596,30 @@ class AlbumLookupTests(IsolatedLogsTestCase):
     def test_build_album_lookup_cascades_and_first_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = self._make_scrobble_db(directory)
-            library = Path(directory) / "library.txt"
-            library.write_text(
-                "M:\\Music\\a.mp3|Band|LibraryAlbum|Tune\n"
-                "M:\\Music\\b.mp3|Band|EmptyAlbum|Empty\n",
-                encoding="utf-8",
-            )
+            strawberry = Path(directory) / "strawberry.db"
+            import sqlite3
+
+            conn = sqlite3.connect(strawberry)
+            with conn:
+                conn.execute(
+                    "CREATE TABLE songs (artist TEXT, album TEXT, title TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO songs VALUES ('Band', 'StrawberryAlbum', 'Tune')"
+                )
+                conn.execute(
+                    "INSERT INTO songs VALUES ('Band', 'Filled', 'Empty')"
+                )
+            conn.close()
             lookup = build_album_lookup(
-                db_path=db_path, library_path=library
+                db_path=db_path, strawberry_db_path=strawberry
             )
-            self.assertEqual(lookup[("band", "tune")], "LibraryAlbum")
-            self.assertEqual(lookup[("band", "empty")], "EmptyAlbum")
+            self.assertEqual(lookup[("band", "tune")], "StrawberryAlbum")
+            self.assertEqual(lookup[("band", "empty")], "Filled")
 
     def test_build_album_lookup_skips_missing_sources(self):
         lookup = build_album_lookup(
             db_path="/nonexistent/scrobbles.db",
-            library_path="/nonexistent/library.txt",
             strawberry_db_path="/nonexistent/strawberry.db",
         )
         self.assertEqual(lookup, {})
@@ -849,12 +646,19 @@ class AlbumLookupTests(IsolatedLogsTestCase):
     def test_backfill_albums_fills_empty_and_keeps_existing(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = self._make_scrobble_db(directory)
-            library = Path(directory) / "library.txt"
-            library.write_text(
-                "M:\\Music\\b.mp3|Band|Filled|Empty\n",
-                encoding="utf-8",
-            )
-            result = backfill_albums(db_path, library_path=library)
+            strawberry = Path(directory) / "strawberry.db"
+            import sqlite3
+
+            conn = sqlite3.connect(strawberry)
+            with conn:
+                conn.execute(
+                    "CREATE TABLE songs (artist TEXT, album TEXT, title TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO songs VALUES ('Band', 'Filled', 'Empty')"
+                )
+            conn.close()
+            result = backfill_albums(db_path, strawberry_db_path=strawberry)
             self.assertEqual(result["filled"], 1)
             self.assertEqual(result["empty"], 1)
             conn = connect(db_path)

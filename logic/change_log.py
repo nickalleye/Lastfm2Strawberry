@@ -1,7 +1,7 @@
-"""Per-operation change logs for database and XML files.
+"""Per-operation change logs for database and player files.
 
-Every operation that modifies the scrobble database, a player database or
-the generated Playback Statistics XML writes a timestamped text file into
+Every operation that modifies the scrobble database or Strawberry's
+database writes a timestamped text file into
 the logs folder next to the application. The log lists a summary and every
 track that was added or changed, so the result of an operation can be
 reviewed afterwards.
@@ -11,8 +11,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-LOGS_DIRECTORY_ENV = "LASTFM2FOOBAR_LOGS_DIR"
-HISTORY_DIRECTORY_ENV = "LASTFM2FOOBAR_HISTORY_DIR"
+LOGS_DIRECTORY_ENV = "LASTFM2STRAWBERRY_LOGS_DIR"
+HISTORY_DIRECTORY_ENV = "LASTFM2STRAWBERRY_HISTORY_DIR"
 
 
 def application_directory():
@@ -42,12 +42,9 @@ USERDATA_README_TEXT = (
     "\n"
     "  lastfm.json                  Last.fm export (JSON)\n"
     "  scrobbles.db                 scrobble database (SQLite)\n"
-    "  library.txt                  library export (text)\n"
-    "  playback_statistics.xml      Playback Statistics XML\n"
     "\n"
     "Generated files appear next to them:\n"
     "\n"
-    "  playback_statistics_import.xml   converted output\n"
     "  logs/                             operation logs\n"
     "  session_history/                  undo snapshots\n"
     "  db_backups/                       player database backups\n"

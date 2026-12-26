@@ -14,11 +14,9 @@ from logic.change_log import (
     LOGS_DIRECTORY_ENV,
     format_unix_time,
 )
-from logic.converter import convert
 from logic.scrobble_db import (
     add_manual_scrobbles,
     import_lastfm_json,
-    merge_foobar_stats,
     merge_strawberry_stats,
 )
 from logic.sync_strawberry import sync_strawberry
@@ -27,7 +25,6 @@ NL = chr(10)
 
 MANUAL_LOG_PATTERN = r"^scrobbles_manual_log_[0-9]{8}_[0-9]{6}[.]txt$"
 IMPORT_LOG_PATTERN = r"^scrobbles_import_log_[0-9]{8}_[0-9]{6}[.]txt$"
-FOOBAR_LOG_PATTERN = r"^scrobbles_foobar_sync_log_[0-9]{8}_[0-9]{6}[.]txt$"
 STRAWBERRY_PLAYER_LOG_PATTERN = (
     r"^scrobbles_strawberry_sync_log_[0-9]{8}_[0-9]{6}[.]txt$"
 )
@@ -120,52 +117,6 @@ class ChangeLogTests(unittest.TestCase):
             )
             self.assertIn("Other - Song (Record)", log_text)
 
-    def test_foobar_sync_log_lists_added_and_updated_tracks(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            db_path = directory_path / "scrobbles.db"
-            library_path = directory_path / "library.txt"
-            playback_path = directory_path / "playback_statistics.xml"
-            track_path = "C:/Music/Artist/Album/Song.flac"
-            filetime_a = (400 + 11644473600) * 10000000
-            filetime_b = (500 + 11644473600) * 10000000
-            library_path.write_text(
-                f"{track_path}|Artist|Album|Song{NL}",
-                encoding="utf-8",
-            )
-            playback_path.write_text(
-                f'<Entries><Entry Count="7" LastPlayed="{filetime_a}">'
-                f'<Item Path="{track_path}"></Item></Entry></Entries>',
-                encoding="utf-8",
-            )
-            first = merge_foobar_stats(db_path, library_path, playback_path)
-            first_log_path = Path(first["log"])
-            self.assertRegex(first_log_path.name, FOOBAR_LOG_PATTERN)
-            first_log = first_log_path.read_text(encoding="utf-8")
-            self.assertEqual(first["added"], 1)
-            self.assertEqual(first["changed"], 0)
-            self.assertIn(
-                "1 - Artist - Song (Album): playcount 7, lastplayed "
-                + format_unix_time(400),
-                first_log,
-            )
-
-            playback_path.write_text(
-                f'<Entries><Entry Count="9" LastPlayed="{filetime_b}">'
-                f'<Item Path="{track_path}"></Item></Entry></Entries>',
-                encoding="utf-8",
-            )
-            second = merge_foobar_stats(db_path, library_path, playback_path)
-            second_log = Path(second["log"]).read_text(encoding="utf-8")
-            self.assertEqual(second["changed"], 1)
-            self.assertIn("Updated tracks:", second_log)
-            self.assertIn(
-                "1 - Artist - Song (Album): playcount 7 -> 9, "
-                f"lastplayed {format_unix_time(400)} -> "
-                f"{format_unix_time(500)}",
-                second_log,
-            )
-
     def test_strawberry_player_sync_log_lists_added_track(self):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
@@ -236,42 +187,3 @@ class ChangeLogTests(unittest.TestCase):
                 log_text,
             )
 
-    def test_convert_log_lists_played_time_changes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            db_path = directory_path / "scrobbles.db"
-            library_path = directory_path / "library.txt"
-            playback_path = directory_path / "playback_statistics.xml"
-            track_path = "C:/Music/Warlord/Warlord/Devil Drink.flac"
-            add_manual_scrobbles(
-                db_path,
-                "Devil Drink | Warlord | Warlord | 2026-12-11T13:15:00Z",
-            )
-            library_path.write_text(
-                f"{track_path}|Warlord|Warlord|Devil Drink{NL}",
-                encoding="utf-8",
-            )
-            playback_path.write_text(
-                f'<Entries><Entry Count="0"><Item Path="{track_path}">'
-                f'</Item></Entry></Entries>',
-                encoding="utf-8",
-            )
-            result = convert(
-                db_path=db_path,
-                library_path=library_path,
-                playback_path=playback_path,
-            )
-            log_text = Path(result["log"]).read_text(encoding="utf-8")
-            self.assertEqual(result["changes"], 1)
-            self.assertEqual(result["timestamp_changes"], 1)
-            self.assertIn(
-                "Played-time changes compared with "
-                "playback_statistics.xml:",
-                log_text,
-            )
-            self.assertIn(
-                "1 - Warlord - Devil Drink (Warlord): "
-                "FirstPlayed none -> ",
-                log_text,
-            )
-            self.assertIn("LastPlayed none -> ", log_text)
