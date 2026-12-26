@@ -1,4 +1,4 @@
-# Running Lastfm2Foobar on Linux
+# Running Lastfm2Strawberry on Linux
 
 Tested on Linux Mint (Cinnamon), Python 3.x, GTK-based DE.
 
