@@ -1,178 +1,118 @@
-## ⚠️DISCLAIMER - VIBECODE WARNING⚠️
+# Running Lastfm2Foobar on Linux
 
-I have zero programming experience. I only have basic system administration / helpdesk / tool support skills. This code was created by Microsoft Copilot + Deepseek, with my prompts and overall vision + testing. 
+Tested on Linux Mint (Cinnamon), Python 3.x, GTK-based DE.
 
-**Always keep backups before importing generated XML files.**
+## 1. Prerequisites
 
-# Lastfm2foobar: import your scrobbles history to foobar2000 'Play Count' column
+- `python3` + `python3-venv`
+- `python3-tk` (tkinter is NOT installed by default on most Debian/Ubuntu/Mint setups)
 
-Last.fm has recently limited API keys to PRO subscribers, thus murdering countless apps, plugins and components. Thankfully, the great ghan64 - last.fm user - has both the PRO subscription and the glorious web-app, allowing you to export your entire scrobble history into a .json file.
+```bash
+sudo apt update
+sudo apt install python3-tk python3-venv
+```
 
-With lastfm2foobar, you can convert this file to the format that foobar2000 understands. The scrobbles will be displayed in the "Play Count" column. You can also add your custom scrobbles if you only need several and don't want to wait for the full export. After the initial process is complete, you can manually manage your local scrobbles database both with this app and with common text editors like notepad++. 
+Verify tkinter is importable:
 
----
+```bash
+python3 -c "import tkinter; print(tkinter.TkVersion)"
+```
 
-# Requirements
+## 2. Clone and set up the venv
 
-- modern Windows OS
-- foobar2000
-- Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
-- Play Count column enabled in foobar2000 playlist window
-- Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
-- Access to https://lastfm.ghan.nl/export/ (cheers to https://www.last.fm/user/ghan64)
-- Linux support is limited (check README_Linux.md)
+```bash
+git clone https://github.com/nickalleye/lastfm2foobar.git
+cd lastfm2foobar
 
----
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -c "import tkinter; print(tkinter.TkVersion)"   # must print 8.6 (or similar)
+```
+No pip install is needed — the project only uses the Python standard library + tkinter.
 
-## What This Tool Does
+## 3. Run it
 
-This workflow takes:
+For foobar2000:
 
-- a full Last.fm scrobble export (`recenttracks-<user>-<***>.json`)
-- a foobar2000 library export (`library.txt`)
-- a Playback Statistics export (`playback_statistics.xml`)
+```bash
+python3 Lastfm2Foobar.py
+```
 
-and generates:
+For Strawberry:
 
-- `scrobbles.db` file with all your last.fm scrobbles stored locally
-- `playback_statistics_import.xml` for importing into foobar2000
-- logs
+```bash
+python3 Lastfm2Strawberry.py
+```
 
-The import XML restores:
+Expected: the GUI opens. Workflow fully functional.
 
-- Play Count
-- First Played
-- Last Played
+Both tools store scrobbles in a local SQLite database (`scrobbles.db`, in the `userdata/` folder by default):
 
-based on your complete Last.fm listening history.
+1. **Import JSON > Local DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
+2. **Add to local DB** / **Add Manually** (optional) - paste tracks from Last.fm into the same database.
+3. **Sync from Foobar** / **Sync from Strawberry** (optional) - pull only the newest `playcount` and `lastplayed` values from the player.
+4. **Convert Local DB > Foobar** / **Convert Local DB > Strawberry** - read from `scrobbles.db` and update the player (foobar2000 XML or Strawberry's SQLite database directly).
 
----
+Other UI conveniences: `Ctrl+Z` undoes typing/pasting in the text boxes, right-clicking opens a context menu (a left-click outside closes it), starting a conversion collapses the manual panel so the log is visible, and `Revert` undoes changes made during the current session.
 
-## ⚠️It is strongly recommended to not scrobble any music until the process is finished.️ ️
-## Make sure you have both Foobar components installed.
+Verify the database:
 
+```bash
+sqlite3 userdata/scrobbles.db "SELECT COUNT(*) FROM scrobbles;"
+```
 
----
-# Step 1. Run the app
-- Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder. 
-- Run the app. The `userdata` folder will be generated next to the executable.
+Sanity-check that artist / album / track fields survived and non-ASCII (Cyrillic, emoji, etc.) is intact.
 
-# Step 2. Export Your Last.fm History
+## 4. Desktop launcher (optional)
 
-- Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. Make sure your scrobbles aren't set to private on last.fm.
-- The export will be automatically generated and saved in your download folder.
-- For convenience, move this file to the newly created `userdata` folder
+Create `~/.local/share/applications/lastfm2foobar.desktop:`
 
----
+```ini
+[Desktop Entry]
+Type=Application
+Name=Lastfm2Foobar
+Comment=Last.fm scrobbles -> foobar2000 Playback Statistics
+Exec="/absolute/path/to/lastfm2foobar/.venv/bin/python" "/absolute/path/to/lastfm2foobar/Lastfm2Foobar.py"
+Path=/absolute/path/to/lastfm2foobar
+Icon=/absolute/path/to/lastfm2foobar/assets/Lastfm2Foobar.png
+Terminal=false
+Categories=Utility;AudioVideo;
+```
 
-# Step 3. Export Your foobar2000 Library
-
-This step has to be done every time there is some change to your library and / or folder structure. Text Tools component is required.
-
-1) Create a playlist containing your entire library.
+**Important:** paths containing spaces must be wrapped in double quotes inside `Exec=.` Escaping spaces with a backslash (`\ `) is not valid freedesktop syntax and silently fails to launch. In `Path=` and `Icon=`, spaces are fine unquoted.
 
 Then:
 
-```text
-Ctrl + A
-→ Right Click
-→ Utilities
-→ Text Tools
-→ Advanced
+```bash
+chmod +x ~/.local/share/applications/lastfm2foobar.desktop
+update-desktop-database ~/.local/share/applications
+```
+The app should now appear in your application menu. If it doesn't launch, debug with:
+
+```bash
+gtk-launch lastfm2foobar.desktop
 ```
 
-2) Use the following formatting string (in a Track Pattern field):
+## Icon
 
-```text
-%path%|%artist%|%album%|%title%|%date%
+The repo ships `assets/Lastfm2Foobar.ico` (Windows format). GTK usually reads .ico, but a PNG is safer:
+
+```bash
+convert assets/Lastfm2Foobar.ico assets/Lastfm2Foobar.png   # imagemagick
 ```
-3) Save the output anywhere as a `library.txt` file. 
-
----
-
-# Step 4. Export Playback Statistics
-
-For the results to be consistent, It is very important to export your playback statistics every time before conversion - if you have been listening to music with foobar2000.
-
-In foobar2000:
-
-```text
-Library
-→ Playback Statistics
-→ Export Statistics
+# or
+```bash
+ffmpeg -i assets/Lastfm2Foobar.ico assets/Lastfm2Foobar.png
 ```
 
-Save the file in the `userdata` folder and name it `playback_statistics.xml` (for convenience). Creating a backup copy is strongly recommended.
+# TL;DR
 
----
-
-# Step 5. Select the Files and run Lastfm2Foobar.exe
-
-- In `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
-the foobar2000 library text export, and the Playback Statistics XML export. 
-- If `library.txt` and `playback_statistics.xml` are already in the `userdata` folder, you don't have to `Browse...` for these 2. 
-- Press `Import JSON > Local DB` to update your local scrobbles database, which you can later on edit with this tool
-- Press `Convert Local DB > Foobar`
-- The generated `playback_statistics_import.xml` and is saved
-next to the selected Playback Statistics XML file.
-
-To manually add recent scrobbles to your local database (pasted from Last.fm):
----
-- Click the `Add to local DB` button to open the manual panel.
-- Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `timestamp`
-- Click `Add Manually`
-- You can use this method later on if you don't want to start the exporting process all over again and keep your database file up to date. 
-- Press `Convert Local DB > Foobar` after you've manually added your scrobbles.
-- You can also use the `Sync from Foobar` button to update your local database if Foobar2000 is ahead of it. Press `Refresh` to see the results
-
----
-
-# Step 6.  Import Into foobar2000
-
-In foobar2000:
-
-```text
-Library
-→ Playback Statistics
-→ Import Statistics
+```bash
+sudo apt install python3-tk python3-venv
+git clone https://github.com/nickalleye/lastfm2foobar.git && cd lastfm2foobar
+python3 -m venv .venv && source .venv/bin/activate
+python3 Lastfm2Foobar.py      # foobar2000
+python3 Lastfm2Strawberry.py  # Strawberry
 ```
 
-Select:
-
-```text
-playback_statistics_import.xml
-```
-
-After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history. The scrobbles should be displayed in the "Play Count" column. This column can be enabled by right-clicking any column header and checking it in the list.
-
----
-
-# Quick Reference
-
-```text
-1. Export JSON from Last.fm
-
-2. Export library.txt from foobar2000 using:
-   %path%|%artist%|%album%|%title%|%date%
-
-3. Export playback_statistics.xml
-
-4. Select the three files with Browse... in Lastfm2Foobar.exe
-
-5. Run:
-   Lastfm2Foobar.exe
-
-6. Import `playback_statistics_import.xml` from the folder containing the
-   selected Playback Statistics XML file
-
-7. Review `playback_statistics_changes.txt` in the same folder
-8. Done
-```
-
----
-
-# Additional disclaimer:
-
-This project is unofficial and is not affiliated with Last.fm or foobar2000.
-
-Always keep backups of your Playback Statistics database and XML exports before importing modified files.
+For a menu entry, see section 4 — quote paths with spaces in Exec=, don't backslash-escape them.
