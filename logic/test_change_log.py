@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from logic.change_log import (
     HISTORY_DIRECTORY_ENV,
     LOGS_DIRECTORY_ENV,
+    SETTINGS_ENV,
     format_unix_time,
+    load_settings,
+    save_settings,
 )
 from logic.scrobble_db import (
     add_manual_scrobbles,
@@ -186,4 +189,38 @@ class ChangeLogTests(unittest.TestCase):
                 "1 - Band - Tune: playcount 0 -> 1, lastplayed never -> ",
                 log_text,
             )
+
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        self._previous = os.environ.get(SETTINGS_ENV)
+        self._directory = tempfile.TemporaryDirectory()
+        self.settings_file = Path(self._directory.name) / "settings.json"
+        os.environ[SETTINGS_ENV] = str(self.settings_file)
+
+    def tearDown(self):
+        if self._previous is None:
+            os.environ.pop(SETTINGS_ENV, None)
+        else:
+            os.environ[SETTINGS_ENV] = self._previous
+        self._directory.cleanup()
+
+    def test_round_trip_preserves_previous_keys(self):
+        save_settings({"strawberry_db_path": "/tmp/a.db"})
+        save_settings({"other": 1})
+        self.assertEqual(
+            load_settings(),
+            {"strawberry_db_path": "/tmp/a.db", "other": 1},
+        )
+
+    def test_invalid_file_falls_back_to_empty_dict(self):
+        self.settings_file.write_text("not json", encoding="utf-8")
+        self.assertEqual(load_settings(), {})
+
+    def test_non_dict_json_falls_back_to_empty_dict(self):
+        self.settings_file.write_text("[1, 2]", encoding="utf-8")
+        self.assertEqual(load_settings(), {})
+
+    def test_missing_file_returns_empty_dict(self):
+        self.assertEqual(load_settings(), {})
 

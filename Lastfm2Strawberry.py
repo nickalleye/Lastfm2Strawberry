@@ -12,11 +12,12 @@ from logic.gui_common import (
     add_pasted_scrobbles_ui,
     backfill_albums_ui,
     browse_for_file,
-    default_strawberry_db_path,
     get_latest_json_entry,
     get_latest_scrobble_db_entry,
     handle_ctrl_keys,
+    initial_strawberry_db_path,
     normalize_pasted_text_ui,
+    remember_strawberry_db_path,
     run_import_json_flow,
     run_player_sync_flow,
     set_window_icon,
@@ -148,6 +149,12 @@ def toggle_custom_panel():
         )
 
 
+def _browse_file(variable, dialog_title, filters, key=None):
+    browse_for_file(variable, dialog_title, filters)
+    if key is db_path:
+        remember_strawberry_db_path(variable.get())
+
+
 def main():
     global root
     global frame, title_label, main_frame, instructions
@@ -217,7 +224,7 @@ def main():
     scrobble_db_path = tk.StringVar(
         value=os.path.normpath(os.path.join(userdata, SCROBBLE_DB))
     )
-    db_path = tk.StringVar(value=default_strawberry_db_path())
+    db_path = tk.StringVar(value=initial_strawberry_db_path())
 
     files_frame = tk.Frame(main_frame)
     files_frame.pack(fill="x", pady=(12, 4))
@@ -251,8 +258,9 @@ def main():
         tk.Button(
             files_frame,
             text="Browse...",
-            command=lambda value=variable, dialog_title=title, filters=types:
-                browse_for_file(value, dialog_title, filters)
+            command=lambda value=variable, dialog_title=title, filters=types,
+            key=variable:
+                _browse_file(value, dialog_title, filters, key)
         ).grid(row=row, column=2, padx=(8, 0), pady=3)
 
     files_frame.grid_columnconfigure(1, weight=1)

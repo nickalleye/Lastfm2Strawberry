@@ -12,6 +12,8 @@ from tkinter import filedialog, messagebox
 from logic.change_log import (
     application_directory,  # noqa: F401 - re-exported for callers
     format_unix_time,
+    load_settings,
+    save_settings,
 )
 from logic.converter import normalize_pasted_text
 from logic.scrobble_db import (
@@ -118,6 +120,22 @@ def default_strawberry_db_path(
         if os.path.isfile(candidate):
             return os.path.normpath(candidate)
     return os.path.normpath(candidates[0])
+
+
+STRAWBERRY_PATH_SETTING = "strawberry_db_path"
+
+
+def initial_strawberry_db_path():
+    """Use the last picked Strawberry DB, else auto-detect a default."""
+    saved = load_settings().get(STRAWBERRY_PATH_SETTING)
+    if isinstance(saved, str) and saved.strip():
+        return saved
+    return default_strawberry_db_path()
+
+
+def remember_strawberry_db_path(path):
+    if path and path.strip():
+        save_settings({STRAWBERRY_PATH_SETTING: path.strip()})
 
 
 def browse_for_file(variable, title, filetypes):
@@ -528,6 +546,7 @@ def run_local_then_strawberry_flow(
             f"Path: {os.path.normpath(strawberry_value)}",
         )
         return
+    remember_strawberry_db_path(strawberry_value)
 
     try:
         source_latest = get_latest_scrobble(scrobble_db_value)
@@ -700,6 +719,9 @@ def run_player_sync_flow(
             return
 
     merge_arguments = merge_args()
+    for value in merge_arguments[:1]:
+        if isinstance(value, str):
+            remember_strawberry_db_path(value)
     output_box.delete("1.0", tk.END)
     output_box.insert(tk.END, f"Reading {progress_label} statistics...\n\n")
     run_background_task(

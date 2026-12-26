@@ -6,6 +6,7 @@ the logs folder next to the application. The log lists a summary and every
 track that was added or changed, so the result of an operation can be
 reviewed afterwards.
 """
+import json
 import os
 import sys
 from datetime import datetime
@@ -13,6 +14,8 @@ from pathlib import Path
 
 LOGS_DIRECTORY_ENV = "LASTFM2STRAWBERRY_LOGS_DIR"
 HISTORY_DIRECTORY_ENV = "LASTFM2STRAWBERRY_HISTORY_DIR"
+SETTINGS_ENV = "LASTFM2STRAWBERRY_SETTINGS"
+SETTINGS_NAME = "settings.json"
 
 
 def application_directory():
@@ -48,7 +51,41 @@ USERDATA_README_TEXT = (
     "  logs/                             operation logs\n"
     "  session_history/                  undo snapshots\n"
     "  db_backups/                       player database backups\n"
+    "  settings.json                     remembered file paths\n"
 )
+
+
+def settings_path():
+    override = os.environ.get(SETTINGS_ENV)
+    if override:
+        return Path(override)
+    return userdata_directory() / SETTINGS_NAME
+
+
+def load_settings():
+    """Read ``settings.json`` from userdata, returning an empty dict on error."""
+    path = settings_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_settings(updates):
+    """Merge ``updates`` into ``settings.json`` and write it back."""
+    path = settings_path()
+    data = load_settings()
+    data.update(updates)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(data, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    return data
 
 
 def _write_userdata_readme(directory):
